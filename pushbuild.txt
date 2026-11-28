@@ -1,1 +1,2 @@
 # One line per release: append what changed and the CI cuts the next tag.
+First release: beacon, freeze, burn, time/fire/freeze bombs, gravity, blind and noclip, in one Source2Mod SourcePawn plugin.
