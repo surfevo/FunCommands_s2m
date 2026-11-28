@@ -36,14 +36,14 @@
  * Fun commands on Source2Mod, in SourcePawn: what SourceMod's funcommands
  * does, as far as CS2 lets a server do it.
  *
- *   sm_beacon <target>              -> a beep (and a particle) every second
- *   sm_freeze <target> [seconds]    -> cannot move; 0 thaws
- *   sm_burn <target> [seconds]      -> damage every second; 0 puts it out
- *   sm_timebomb <target>            -> counts down, then explodes: the
- *   sm_firebomb <target>               target dies (time), or everybody in
- *   sm_freezebomb <target>             range burns (fire) or freezes (freeze)
- *   sm_gravity <target> [scale]     -> 1.0 is normal
- *   sm_blind <target> [0-255]       -> 0 gives the sight back
+ *   beacon <target>              -> a beep (and a particle) every second
+ *   freeze <target> [seconds]    -> cannot move; 0 thaws
+ *   burn <target> [seconds]      -> damage every second; 0 puts it out
+ *   timebomb <target>            -> counts down, then explodes: the
+ *   firebomb <target>               target dies (time), or everybody in
+ *   freezebomb <target>             range burns (fire) or freezes (freeze)
+ *   gravity <target> [scale]     -> 1.0 is normal
+ *   blind <target> [0-255]       -> 0 gives the sight back
  *   sm_noclip <target>              -> fly through walls, on and off
  *
  * The toggles (beacon, the bombs, noclip) switch for each target. Timed
@@ -147,16 +147,35 @@ public void OnPluginStart()
 	Source2ModScheduler.AddTimer(1.0, Timer_Tick, 0, TIMER_FLAG_REPEAT);
 }
 
-// sm_<name> on the console and in chat. The bare name only where the engine
-// has nothing of that name: "noclip" is the engine's (a cheat), so it stays
-// sm_noclip / !noclip.
+// The bare name, as Source2Mod plugins name their commands ("kick", "!kick").
+// A name the engine (or another plugin) already has is registered as
+// sm_<name> instead: on the console that full name, in chat "!<name>" all the
+// same -- the core takes a chat command without its sm_ prefix (an older core
+// needs "!sm_<name>"). Registering the taken bare name would listen on the
+// engine's own command (its "exec" of every cfg, "+map" at the start). A
+// name of ours from before a hot reload is ours, not taken.
 void RegisterFunCommand(const char[] name, Source2ModChatHandler handler, const char[] permission)
 {
-	char prefixed[32];
-	Source2ModApi.Format(prefixed, sizeof(prefixed), "sm_%s", name);
-	Source2ModCommands.RegisterConCommand(prefixed, handler, permission);
-	if (!Source2ModCommands.Exists(name, true))
+	if (Source2ModCommands.Exists(name, true) && !IsOwnCommand(name))
+	{
+		char prefixed[64];
+		Source2ModApi.Format(prefixed, sizeof(prefixed), "sm_%s", name);
+		Source2ModCommands.RegisterConCommand(prefixed, handler, permission);
+	}
+	else
 		Source2ModCommands.RegisterConCommand(name, handler, permission);
+}
+
+// Ours from before a hot reload: the core keeps the ConCommand and hands it
+// back; its help text says so ("Registered command: <name>").
+bool IsOwnCommand(const char[] name)
+{
+	char help[128], expected[128];
+	int flags[2];
+	if (!Source2ModCommands.GetInfo(name, help, sizeof(help), flags))
+		return false;
+	Source2ModApi.Format(expected, sizeof(expected), "Registered command: %s", name);
+	return Source2ModUtils.Equal(help, expected);
 }
 
 void RegisterConfig()
@@ -164,8 +183,8 @@ void RegisterConfig()
 	Source2ModConfigDefaults defaults = new Source2ModConfigDefaults();
 	defaults.AddString("/Beacon/Sound", "UI.PlayerPingUrgent", "The sound event a beacon plays every second (\"\" for none)");
 	defaults.AddString("/Beacon/Particle", "particles/ambient_fx/aircraft_navred.vpcf", "The particle a beacon shows every second (\"\" for none)");
-	defaults.AddInt("/Freeze/Seconds", 10, "How long sm_freeze freezes without a time, and a freeze bomb");
-	defaults.AddInt("/Burn/Seconds", 20, "How long sm_burn burns without a time, and a fire bomb");
+	defaults.AddInt("/Freeze/Seconds", 10, "How long freeze freezes without a time, and a freeze bomb");
+	defaults.AddInt("/Burn/Seconds", 20, "How long burn burns without a time, and a fire bomb");
 	defaults.AddInt("/Burn/DamagePerSecond", 5, "What burning takes each second");
 	defaults.AddString("/Burn/Particle", "particles/explosions_fx/explosion_basic.vpcf", "The particle on a burning player every second (\"\" for none)");
 	defaults.AddInt("/Bomb/Ticks", 10, "Seconds a bomb counts down");

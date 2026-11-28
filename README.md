@@ -17,8 +17,8 @@ On the first start Source2Mod writes `addons/source2mod/configs/fun_commands/con
 |---|---|---|
 | `Beacon/Sound` | `UI.PlayerPingUrgent` | the sound event a beacon plays every second (`""` for none) |
 | `Beacon/Particle` | `particles/ambient_fx/aircraft_navred.vpcf` | the particle it shows every second (`""` for none) |
-| `Freeze/Seconds` | `10` | how long `sm_freeze` freezes without a time, and a freeze bomb |
-| `Burn/Seconds` | `20` | how long `sm_burn` burns without a time, and a fire bomb |
+| `Freeze/Seconds` | `10` | how long `freeze` freezes without a time, and a freeze bomb |
+| `Burn/Seconds` | `20` | how long `burn` burns without a time, and a fire bomb |
 | `Burn/DamagePerSecond` | `5` | what burning takes each second |
 | `Burn/Particle` | `particles/explosions_fx/explosion_basic.vpcf` | the particle on a burning player every second |
 | `Bomb/Ticks` | `10` | seconds a bomb counts down |
@@ -33,18 +33,18 @@ The sounds and particles are CS2's own; any sound event or `.vpcf` the clients h
 
 ## Commands
 
-Each is `sm_<name>` on the console, as in SourceMod, and `!<name>` / `/<name>` in chat (also without the prefix on the console, except `noclip`, which is the engine's).
+Each command is its name on the console and `!<name>` / `/<name>` in chat. The engine already has `noclip`, so on the console that one is `sm_noclip`; in chat it is `!noclip` all the same (Source2Mod v1.0.70 or newer, which takes a chat command without its `sm_` prefix; an older core wants `!sm_noclip`).
 
 | Command | | Permission |
 |---|---|---|
-| `sm_beacon <target>` | a beep and a particle every second, on and off | `admin.fun` |
-| `sm_freeze <target> [seconds]` | the player cannot move; `0` thaws | `admin.fun` |
-| `sm_burn <target> [seconds]` | damage every second; `0` puts the fire out | `admin.fun` |
-| `sm_timebomb <target>` | counts down, then explodes: the target dies, everybody in range takes damage | `admin.fun` |
-| `sm_firebomb <target>` | counts down, then everybody in range burns | `admin.fun` |
-| `sm_freezebomb <target>` | counts down, then everybody in range freezes | `admin.fun` |
-| `sm_gravity <target> [scale]` | `1` is normal, `0.5` half, up to `10` | `admin.fun` |
-| `sm_blind <target> [0-255]` | a white screen; `0` gives the sight back | `admin.fun` |
+| `beacon <target>` | a beep and a particle every second, on and off | `admin.fun` |
+| `freeze <target> [seconds]` | the player cannot move; `0` thaws | `admin.fun` |
+| `burn <target> [seconds]` | damage every second; `0` puts the fire out | `admin.fun` |
+| `timebomb <target>` | counts down, then explodes: the target dies, everybody in range takes damage | `admin.fun` |
+| `firebomb <target>` | counts down, then everybody in range burns | `admin.fun` |
+| `freezebomb <target>` | counts down, then everybody in range freezes | `admin.fun` |
+| `gravity <target> [scale]` | `1` is normal, `0.5` half, up to `10` | `admin.fun` |
+| `blind <target> [0-255]` | a white screen; `0` gives the sight back | `admin.fun` |
 | `sm_noclip <target>` | fly through walls, on and off | `admin.noclip` |
 
 Targets are the core's (`@all`, `@t`, `@ct`, `#userid`, part of a name, a SteamID, ...) with its immunity; only alive players are affected. The toggles (beacon, the bombs, noclip) switch for each target on its own. A bomb's countdown shows in the center of everybody's screen.
