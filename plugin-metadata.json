@@ -1,0 +1,8 @@
+{
+    "name": "fun_commands",
+    "display_name": "FunCommands",
+    "description": "Fun commands: beacon, freeze, burn, time/fire/freeze bombs, gravity, blind and noclip",
+    "author": "Slynx (˙·٠● S l y n x ●٠·˙)",
+    "url": "https://github.com/SlynxCZ/FunCommands_s2m",
+    "version": "{{semver}} @ {{github-sha}}"
+}
