@@ -53,7 +53,9 @@
  */
 
 #include <source2mod/api>
+#undef REQUIRE_PLUGIN
 #include <customhudmanager>
+#define REQUIRE_PLUGIN
 
 // Generated from plugin-metadata.json by tools/version_gen.py.
 #include "version_gen"
@@ -359,7 +361,7 @@ void ClearSlot(int slot, bool thaw)
 	g_BurnUntil[slot] = 0.0;
 	g_Bomb[slot] = Bomb_None;
 	g_BombTicks[slot] = 0;
-	if (HasHud())
+	if ((hadOverlay || hadBomb) && HasHud())
 	{
 		if (hadOverlay && Player(slot) != NULL_ENTITY && !Player(slot).IsBot())
 			CustomHud.HideOverlay(CPlayerSlot(slot));

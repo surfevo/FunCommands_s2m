@@ -2,3 +2,4 @@
 First release: beacon, freeze, burn, time/fire/freeze bombs, gravity, blind and noclip, in one Source2Mod SourcePawn plugin.
 Commands are named without sm_ (sm_ and s2m_ still work on the console); a name the engine has is sm_<name> on the console and !<name> in chat with Source2Mod v1.0.70+.
 Add optional CustomhudManager HUD fun menu, freeze/burn overlays, and bomb timer.
+Undefine REQUIRE_PLUGIN before including customhudmanager and skip CustomHud.IsAvailable when clearing slots with no active HUD state.
