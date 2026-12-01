@@ -53,6 +53,7 @@
  */
 
 #include <source2mod/api>
+#include <customhudmanager>
 
 // Generated from plugin-metadata.json by tools/version_gen.py.
 #include "version_gen"
@@ -81,6 +82,19 @@ enum BombType
 	Bomb_Time,
 	Bomb_Fire,
 	Bomb_Freeze
+};
+
+enum FunAction
+{
+	Fun_Beacon = 0,
+	Fun_Freeze,
+	Fun_Burn,
+	Fun_TimeBomb,
+	Fun_FireBomb,
+	Fun_FreezeBomb,
+	Fun_Gravity,
+	Fun_Blind,
+	Fun_Noclip
 };
 
 /* ============================================================================
@@ -123,6 +137,10 @@ float g_BurnUntil[MAX_PLAYERS];
 BombType g_Bomb[MAX_PLAYERS];
 int g_BombTicks[MAX_PLAYERS];
 
+bool g_HudLoaded;
+CustomHudMenu g_FunHudMenu[MAX_PLAYERS];
+FunAction g_FunMenuAction[MAX_PLAYERS];
+
 public void OnPluginStart()
 {
 	Source2ModTranslations.LoadPhraseFile("common.phrases");
@@ -139,12 +157,63 @@ public void OnPluginStart()
 	RegisterFunCommand("gravity", Cmd_Gravity, PERM_FUN);
 	RegisterFunCommand("blind", Cmd_Blind, PERM_FUN);
 	RegisterFunCommand("noclip", Cmd_Noclip, PERM_NOCLIP);
+	RegisterFunCommand("fun", Cmd_FunMenu, PERM_FUN);
+	RegisterFunCommand("funmenu", Cmd_FunMenu, PERM_FUN);
 
 	Source2ModEvents.HookGameEvent("player_death", OnPlayerDeath, true);
 	Source2ModEvents.HookGameEvent("round_start", OnRoundStart, true);
 	Source2ModHooks.Hook(HookPoint_ClientDisconnect, OnClientDisconnect, true);
 
 	Source2ModScheduler.AddTimer(1.0, Timer_Tick, 0, TIMER_FLAG_REPEAT);
+	g_HudLoaded = Source2ModNatives.LibraryExists("CustomHud");
+}
+
+public void OnPluginEnd()
+{
+	for (int i = 0; i < MAX_PLAYERS; i++)
+		CloseFunHudMenu(i);
+}
+
+public void OnLibraryAdded(const char[] name)
+{
+	if (Source2ModUtils.Equal(name, "CustomHud"))
+		g_HudLoaded = true;
+}
+
+public void OnLibraryRemoved(const char[] name)
+{
+	if (Source2ModUtils.Equal(name, "CustomHud"))
+	{
+		g_HudLoaded = false;
+		for (int i = 0; i < MAX_PLAYERS; i++)
+			g_FunHudMenu[i] = null;
+	}
+}
+
+bool HasHud()
+{
+	return g_HudLoaded && CustomHud.IsAvailable();
+}
+
+void CloseFunHudMenu(int slot)
+{
+	if (slot >= 0 && slot < MAX_PLAYERS && g_FunHudMenu[slot] != null)
+	{
+		delete g_FunHudMenu[slot];
+		g_FunHudMenu[slot] = null;
+	}
+}
+
+void HideBombTimerAll()
+{
+	if (!HasHud())
+		return;
+	for (int i = 0; i < MaxClients && i < MAX_PLAYERS; i++)
+	{
+		CCSPlayerController p = Player(i);
+		if (p != NULL_ENTITY && !p.IsBot())
+			CustomHud.HideTimer(CPlayerSlot(i));
+	}
 }
 
 // The bare name, as Source2Mod plugins name their commands ("kick", "!kick").
@@ -281,6 +350,8 @@ void Own(int slot)
 // Everything timed ends. thaw: the pawn is still there and was frozen by us.
 void ClearSlot(int slot, bool thaw)
 {
+	bool hadOverlay = (g_FreezeUntil[slot] != 0.0 || g_BurnUntil[slot] != 0.0);
+	bool hadBomb = (g_Bomb[slot] != Bomb_None);
 	if (thaw && g_FreezeUntil[slot] != 0.0)
 		SetFrozen(slot, false);
 	g_FreezeUntil[slot] = 0.0;
@@ -288,6 +359,13 @@ void ClearSlot(int slot, bool thaw)
 	g_BurnUntil[slot] = 0.0;
 	g_Bomb[slot] = Bomb_None;
 	g_BombTicks[slot] = 0;
+	if (HasHud())
+	{
+		if (hadOverlay && Player(slot) != NULL_ENTITY && !Player(slot).IsBot())
+			CustomHud.HideOverlay(CPlayerSlot(slot));
+		if (hadBomb)
+			HideBombTimerAll();
+	}
 }
 
 void SetFrozen(int slot, bool frozen)
@@ -334,16 +412,27 @@ void Freeze(int slot, int seconds)
 		if (g_FreezeUntil[slot] != 0.0)
 			SetFrozen(slot, false);
 		g_FreezeUntil[slot] = 0.0;
+		if (HasHud() && Player(slot) != NULL_ENTITY && !Player(slot).IsBot())
+			CustomHud.HideOverlay(CPlayerSlot(slot));
 		return;
 	}
 	g_FreezeUntil[slot] = Source2ModEngine.GetEngineTime() + float(seconds);
 	SetFrozen(slot, true);
+	if (HasHud() && Player(slot) != NULL_ENTITY && !Player(slot).IsBot())
+		CustomHud.ShowOverlay(CPlayerSlot(slot), HudOverlay_Freeze, "FROZEN", float(seconds));
 }
 
 void Burn(int slot, int seconds)
 {
 	Own(slot);
 	g_BurnUntil[slot] = seconds <= 0 ? 0.0 : Source2ModEngine.GetEngineTime() + float(seconds);
+	if (HasHud() && Player(slot) != NULL_ENTITY && !Player(slot).IsBot())
+	{
+		if (seconds <= 0)
+			CustomHud.HideOverlay(CPlayerSlot(slot));
+		else
+			CustomHud.ShowOverlay(CPlayerSlot(slot), HudOverlay_Burn, "BURNING", float(seconds));
+	}
 }
 
 // The engine flashes the player: full white for as long as it lasts.
@@ -417,19 +506,41 @@ void BombTick(int slot, CCSPlayerPawn pawn)
 		Sound(pawn, g_Settings.bombSound);
 		char name[MAX_NAME_LENGTH], text[256];
 		Player(slot).GetPlayerName(name, sizeof(name));
-		for (int i = 0; i < MaxClients && i < MAX_PLAYERS; i++)
+		if (HasHud())
 		{
-			CCSPlayerController reader = Player(i);
-			if (reader == NULL_ENTITY || reader.IsBot())
-				continue;
-			Source2ModTranslations.FormatPhrase(text, sizeof(text), CPlayerSlot(i), "Bomb Countdown", name, g_BombTicks[slot]);
-			reader.PrintToCenter(text);
+			char tag[24], numStr[16];
+			HudColor color = HudColor_Red;
+			if (g_Bomb[slot] == Bomb_Fire) { Source2ModUtils.Copy(tag, sizeof(tag), "FIRE BOMB"); color = HudColor_Orange; }
+			else if (g_Bomb[slot] == Bomb_Freeze) { Source2ModUtils.Copy(tag, sizeof(tag), "FREEZE BOMB"); color = HudColor_Cyan; }
+			else { Source2ModUtils.Copy(tag, sizeof(tag), "TIME BOMB"); color = HudColor_Red; }
+			Source2ModApi.Format(numStr, sizeof(numStr), "%d", g_BombTicks[slot]);
+			for (int i = 0; i < MaxClients && i < MAX_PLAYERS; i++)
+			{
+				CCSPlayerController reader = Player(i);
+				if (reader == NULL_ENTITY || reader.IsBot())
+					continue;
+				CustomHud.ShowTimer(CPlayerSlot(i), tag, numStr, name, color);
+			}
+			if (!Player(slot).IsBot())
+				CustomHud.ShowCountdown(CPlayerSlot(slot), numStr, 1.0, color);
+		}
+		else
+		{
+			for (int i = 0; i < MaxClients && i < MAX_PLAYERS; i++)
+			{
+				CCSPlayerController reader = Player(i);
+				if (reader == NULL_ENTITY || reader.IsBot())
+					continue;
+				Source2ModTranslations.FormatPhrase(text, sizeof(text), CPlayerSlot(i), "Bomb Countdown", name, g_BombTicks[slot]);
+				reader.PrintToCenter(text);
+			}
 		}
 		return;
 	}
 
 	BombType type = g_Bomb[slot];
 	g_Bomb[slot] = Bomb_None;
+	HideBombTimerAll();
 	Detonate(slot, pawn, type);
 }
 
@@ -573,6 +684,8 @@ void ShowActivity(int admin, const char[] phrase, const char[] target, bool isPh
 				Source2ModTranslations.Translate("Anonymous Admin", CPlayerSlot(i), shown, sizeof(shown));
 			Source2ModTranslations.FormatPhrase(text, sizeof(text), CPlayerSlot(i), phrase, shown, targetText, value);
 			ChatTo(i, text);
+			if (HasHud())
+				CustomHud.ShowToast(CPlayerSlot(i), HudToast_Info, "FUN COMMAND", text, 3.5);
 		}
 	}
 
@@ -812,4 +925,234 @@ public void Cmd_Noclip(Source2ModCommandContext ctx, Source2ModCommandArgs args,
 	}
 	if (count > 0)
 		ShowActivity(ctx.GetPlayerSlot().Get(), "Activity Noclip", name, isPhrase);
+}
+
+/* ============================================================================
+ *   Fun Menu (Panorama HUD with CenterHtmlMenu fallback)
+ * ========================================================================== */
+
+public void Cmd_FunMenu(Source2ModCommandContext ctx, Source2ModCommandArgs args, bool post)
+{
+	int slot = ctx.GetPlayerSlot().Get();
+	CCSPlayerController p = Player(slot);
+	if (p == NULL_ENTITY || p.IsBot())
+		return;
+	OpenFunMainMenu(slot);
+}
+
+void OpenFunMainMenu(int slot)
+{
+	bool canNoclip = Source2ModPermissions.PlayerHasPermission(CPlayerSlot(slot), PERM_NOCLIP);
+	if (HasHud())
+	{
+		CloseFunHudMenu(slot);
+		CustomHudMenu menu = new CustomHudMenu("FUN COMMANDS");
+		menu.Position = HudMenu_Left;
+		menu.DimBackground = false;
+		menu.CaptureInput = false;
+		menu.CaptureWhenDead = true;
+		menu.AddOption("Beacon\nTOGGLE", HudFun_Action, Fun_Beacon);
+		menu.AddOption("Freeze\nEFFECT", HudFun_Action, Fun_Freeze);
+		menu.AddOption("Burn\nEFFECT", HudFun_Action, Fun_Burn);
+		menu.AddOption("Time Bomb\nEXPLOSIVE", HudFun_Action, Fun_TimeBomb);
+		menu.AddOption("Fire Bomb\nINCENDIARY", HudFun_Action, Fun_FireBomb);
+		menu.AddOption("Freeze Bomb\nCRYO", HudFun_Action, Fun_FreezeBomb);
+		menu.AddOption("Low Gravity\n0.5x", HudFun_Action, Fun_Gravity);
+		menu.AddOption("Blind\nFLASH", HudFun_Action, Fun_Blind);
+		if (canNoclip)
+			menu.AddOption("Noclip\nTOGGLE", HudFun_Action, Fun_Noclip);
+		g_FunHudMenu[slot] = menu;
+		menu.Open(CPlayerSlot(slot));
+		return;
+	}
+
+	CenterHtmlMenu menu = new CenterHtmlMenu("Fun Commands");
+	menu.PostSelect = PostSelect_Close;
+	menu.OnEnd(FunMenu_End);
+	menu.AddMenuOption("Beacon", HtmlFun_Action, Fun_Beacon);
+	menu.AddMenuOption("Freeze", HtmlFun_Action, Fun_Freeze);
+	menu.AddMenuOption("Burn", HtmlFun_Action, Fun_Burn);
+	menu.AddMenuOption("Time Bomb", HtmlFun_Action, Fun_TimeBomb);
+	menu.AddMenuOption("Fire Bomb", HtmlFun_Action, Fun_FireBomb);
+	menu.AddMenuOption("Freeze Bomb", HtmlFun_Action, Fun_FreezeBomb);
+	menu.AddMenuOption("Low Gravity (0.5x)", HtmlFun_Action, Fun_Gravity);
+	menu.AddMenuOption("Blind", HtmlFun_Action, Fun_Blind);
+	if (canNoclip)
+		menu.AddMenuOption("Noclip", HtmlFun_Action, Fun_Noclip);
+	Source2ModMenus.OpenCenterHtmlMenu(Player(slot), menu);
+}
+
+public void FunMenu_End(CCSPlayerController player, CenterHtmlMenu menu, CenterHtmlMenuEnd reason)
+{
+	delete menu;
+}
+
+public void HudFun_Action(CCSPlayerController player, CustomHudMenu menu, int option, any data)
+{
+	int slot = player.GetSlot();
+	g_FunMenuAction[slot] = view_as<FunAction>(data);
+	Source2ModScheduler.NextFrame(Task_OpenFunPlayers, Source2ModClients.GetUserId(CPlayerSlot(slot)));
+}
+
+public void HtmlFun_Action(CCSPlayerController player, CenterHtmlMenu menu, int option, any data)
+{
+	int slot = player.GetSlot();
+	g_FunMenuAction[slot] = view_as<FunAction>(data);
+	Source2ModScheduler.NextFrame(Task_OpenFunPlayers, Source2ModClients.GetUserId(CPlayerSlot(slot)));
+}
+
+public void Task_OpenFunPlayers(any userId)
+{
+	CPlayerSlot s = Source2ModClients.FromUserId(userId);
+	if (s.Get() >= 0 && Player(s.Get()) != NULL_ENTITY)
+		OpenFunPlayersMenu(s.Get());
+}
+
+void OpenFunPlayersMenu(int slot)
+{
+	if (HasHud())
+	{
+		CloseFunHudMenu(slot);
+		CustomHudMenu menu = new CustomHudMenu("SELECT TARGET");
+		menu.Position = HudMenu_Left;
+		menu.DimBackground = false;
+		menu.CaptureInput = false;
+		menu.CaptureWhenDead = true;
+
+		char name[MAX_NAME_LENGTH], label[192], sub[32];
+		int count = 0;
+		for (int i = 0; i < MaxClients && i < MAX_PLAYERS; i++)
+		{
+			CCSPlayerPawn pawn = AlivePawn(i);
+			if (pawn == NULL_ENTITY)
+				continue;
+			CCSPlayerController p = Player(i);
+			p.GetPlayerName(name, sizeof(name));
+			bool immune = (i != slot) && !Source2ModPermissions.CanTarget(CPlayerSlot(slot), CPlayerSlot(i));
+			int team = p.GetTeam();
+			if (immune)
+				Source2ModUtils.Copy(sub, sizeof(sub), "IMMUNE");
+			else
+				Source2ModApi.Format(sub, sizeof(sub), "%s | %d HP", team == CS_TEAM_CT ? "CT" : (team == CS_TEAM_T ? "T" : "SPEC"), pawn.m_iHealth);
+			Source2ModApi.Format(label, sizeof(label), "%s\n%s", name, sub);
+			menu.AddOption(label, HudFun_Player, Source2ModClients.GetUserId(CPlayerSlot(i)), immune);
+			count++;
+		}
+		if (count == 0)
+			menu.AddOption("No alive players", HudFun_Player, -1, true);
+		g_FunHudMenu[slot] = menu;
+		menu.Open(CPlayerSlot(slot));
+		return;
+	}
+
+	CenterHtmlMenu menu = new CenterHtmlMenu("Select Target");
+	menu.PostSelect = PostSelect_Close;
+	menu.OnEnd(FunMenu_End);
+	char name[MAX_NAME_LENGTH];
+	int count = 0;
+	for (int i = 0; i < MaxClients && i < MAX_PLAYERS; i++)
+	{
+		if (AlivePawn(i) == NULL_ENTITY)
+			continue;
+		Player(i).GetPlayerName(name, sizeof(name));
+		bool immune = (i != slot) && !Source2ModPermissions.CanTarget(CPlayerSlot(slot), CPlayerSlot(i));
+		menu.AddMenuOption(name, HtmlFun_Player, Source2ModClients.GetUserId(CPlayerSlot(i)), immune);
+		count++;
+	}
+	if (count == 0)
+		menu.AddMenuOption("No alive players", HtmlFun_Player, -1, true);
+	Source2ModMenus.OpenCenterHtmlMenu(Player(slot), menu);
+}
+
+public void HudFun_Player(CCSPlayerController player, CustomHudMenu menu, int option, any data)
+{
+	int slot = player.GetSlot();
+	CloseFunHudMenu(slot);
+	if (data >= 0)
+		ExecuteFunMenu(slot, data);
+}
+
+public void HtmlFun_Player(CCSPlayerController player, CenterHtmlMenu menu, int option, any data)
+{
+	if (data >= 0)
+		ExecuteFunMenu(player.GetSlot(), data);
+}
+
+void ExecuteFunMenu(int admin, int targetUserId)
+{
+	CPlayerSlot targetSlot = Source2ModClients.FromUserId(targetUserId);
+	int target = targetSlot.Get();
+	CCSPlayerPawn pawn = AlivePawn(target);
+	if (pawn == NULL_ENTITY)
+		return;
+	if (target != admin && !Source2ModPermissions.CanTarget(CPlayerSlot(admin), targetSlot))
+		return;
+
+	char name[MAX_NAME_LENGTH], value[16];
+	Player(target).GetPlayerName(name, sizeof(name));
+	switch (g_FunMenuAction[admin])
+	{
+		case Fun_Beacon:
+		{
+			Own(target);
+			g_Beacon[target] = !g_Beacon[target];
+			ShowActivity(admin, "Activity Beacon", name, false);
+		}
+		case Fun_Freeze:
+		{
+			int sec = g_FreezeUntil[target] != 0.0 ? 0 : g_Settings.freezeSeconds;
+			Freeze(target, sec);
+			Source2ModUtils.IntToString(sec, value, sizeof(value));
+			ShowActivity(admin, sec > 0 ? "Activity Freeze" : "Activity Unfreeze", name, false, value);
+		}
+		case Fun_Burn:
+		{
+			int sec = g_BurnUntil[target] != 0.0 ? 0 : g_Settings.burnSeconds;
+			Burn(target, sec);
+			Source2ModUtils.IntToString(sec, value, sizeof(value));
+			ShowActivity(admin, sec > 0 ? "Activity Burn" : "Activity Extinguish", name, false, value);
+		}
+		case Fun_TimeBomb:
+		{
+			Own(target);
+			g_Bomb[target] = g_Bomb[target] == Bomb_Time ? Bomb_None : Bomb_Time;
+			g_BombTicks[target] = g_Settings.bombTicks + 1;
+			ShowActivity(admin, "Activity TimeBomb", name, false);
+		}
+		case Fun_FireBomb:
+		{
+			Own(target);
+			g_Bomb[target] = g_Bomb[target] == Bomb_Fire ? Bomb_None : Bomb_Fire;
+			g_BombTicks[target] = g_Settings.bombTicks + 1;
+			ShowActivity(admin, "Activity FireBomb", name, false);
+		}
+		case Fun_FreezeBomb:
+		{
+			Own(target);
+			g_Bomb[target] = g_Bomb[target] == Bomb_Freeze ? Bomb_None : Bomb_Freeze;
+			g_BombTicks[target] = g_Settings.bombTicks + 1;
+			ShowActivity(admin, "Activity FreezeBomb", name, false);
+		}
+		case Fun_Gravity:
+		{
+			float scale = pawn.m_flGravityScale < 0.9 ? 1.0 : 0.5;
+			pawn.m_flGravityScale = scale;
+			Source2ModApi.Format(value, sizeof(value), "%.2f", scale);
+			ShowActivity(admin, "Activity Gravity", name, false, value);
+		}
+		case Fun_Blind:
+		{
+			int amount = pawn.m_flFlashMaxAlpha > 1.0 ? 0 : 255;
+			Blind(target, amount);
+			Source2ModUtils.IntToString(amount, value, sizeof(value));
+			ShowActivity(admin, amount > 0 ? "Activity Blind" : "Activity Unblind", name, false, value);
+		}
+		case Fun_Noclip:
+		{
+			if (!Source2ModPermissions.PlayerHasPermission(CPlayerSlot(admin), PERM_NOCLIP))
+				return;
+			pawn.SetMoveType(pawn.m_MoveType == MOVETYPE_NOCLIP ? MOVETYPE_WALK : MOVETYPE_NOCLIP);
+			ShowActivity(admin, "Activity Noclip", name, false);
+		}
+	}
 }
