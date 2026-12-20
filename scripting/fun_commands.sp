@@ -122,6 +122,11 @@ enum struct Settings
 
 	bool activityEnabled;
 	bool activityNames;
+	bool hudEnabled;        // master toggle for CustomhudManager integration
+	bool hudMenu;           // use Panorama HUD for !fun / !funmenu (false: CenterHtmlMenu)
+	bool hudToasts;         // show fun command activity via Panorama toasts
+	bool hudOverlays;       // show freeze/burn screen overlays
+	bool hudBombTimer;      // show live bomb countdown timer/number
 }
 
 Settings g_Settings;
@@ -168,6 +173,7 @@ public void OnPluginStart()
 
 	Source2ModScheduler.AddTimer(1.0, Timer_Tick, 0, TIMER_FLAG_REPEAT);
 	g_HudLoaded = Source2ModNatives.LibraryExists("CustomHud");
+	Source2ModApi.Log("[FunCommands] Loaded (CustomHud library=%s, hud=%s, menu=%s, overlays=%s, bombTimer=%s)", g_HudLoaded ? "present" : "absent", g_Settings.hudEnabled ? "enabled" : "disabled", g_Settings.hudMenu ? "panorama" : "html", g_Settings.hudOverlays ? "on" : "off", g_Settings.hudBombTimer ? "on" : "off");
 }
 
 public void OnPluginEnd()
@@ -179,7 +185,10 @@ public void OnPluginEnd()
 public void OnLibraryAdded(const char[] name)
 {
 	if (Source2ModUtils.Equal(name, "CustomHud"))
+	{
 		g_HudLoaded = true;
+		Source2ModApi.Log("[FunCommands] CustomHud library detected; Panorama fun menu/overlays/timer active");
+	}
 }
 
 public void OnLibraryRemoved(const char[] name)
@@ -189,12 +198,13 @@ public void OnLibraryRemoved(const char[] name)
 		g_HudLoaded = false;
 		for (int i = 0; i < MAX_PLAYERS; i++)
 			g_FunHudMenu[i] = null;
+		Source2ModApi.Log("[FunCommands] CustomHud library removed; falling back to CenterHtmlMenu");
 	}
 }
 
 bool HasHud()
 {
-	return g_HudLoaded && CustomHud.IsAvailable();
+	return g_Settings.hudEnabled && g_HudLoaded && CustomHud.IsAvailable();
 }
 
 void CloseFunHudMenu(int slot)
@@ -265,6 +275,11 @@ void RegisterConfig()
 	defaults.AddString("/Bomb/Particle", "particles/explosions_fx/explosion_basic.vpcf", "The particle of the explosion");
 	defaults.AddBool("/Activity/Enabled", true, "Tell everybody in chat what an admin did");
 	defaults.AddBool("/Activity/ShowNames", true, "Name the admin in it (false: \"ADMIN\")");
+	defaults.AddBool("/Hud/Enabled", true, "Enable optional CustomhudManager integration");
+	defaults.AddBool("/Hud/Menu", true, "Use Panorama HUD for !fun / !funmenu (false: CenterHtmlMenu)");
+	defaults.AddBool("/Hud/Toasts", true, "Show fun command activity as Panorama toast cards");
+	defaults.AddBool("/Hud/Overlays", true, "Show freeze and burn full-screen Panorama overlays");
+	defaults.AddBool("/Hud/BombTimer", true, "Show live Panorama bomb countdown timer");
 
 	// The handle lives as long as the plugin; OnConfig gets it on every reload.
 	defaults.Register("config", OnConfig);
@@ -287,6 +302,11 @@ public void OnConfig(Source2ModConfig config, ConfigChange reason)
 	CfgString(config, "/Bomb/Particle", g_Settings.bombParticle, sizeof(g_Settings.bombParticle), "");
 	g_Settings.activityEnabled = CfgBool(config, "/Activity/Enabled", true);
 	g_Settings.activityNames = CfgBool(config, "/Activity/ShowNames", true);
+	g_Settings.hudEnabled = CfgBool(config, "/Hud/Enabled", true);
+	g_Settings.hudMenu = CfgBool(config, "/Hud/Menu", true);
+	g_Settings.hudToasts = CfgBool(config, "/Hud/Toasts", true);
+	g_Settings.hudOverlays = CfgBool(config, "/Hud/Overlays", true);
+	g_Settings.hudBombTimer = CfgBool(config, "/Hud/BombTimer", true);
 }
 
 void CfgString(Source2ModConfig config, const char[] pointer, char[] buffer, int maxlen, const char[] def)
@@ -420,7 +440,7 @@ void Freeze(int slot, int seconds)
 	}
 	g_FreezeUntil[slot] = Source2ModEngine.GetEngineTime() + float(seconds);
 	SetFrozen(slot, true);
-	if (HasHud() && Player(slot) != NULL_ENTITY && !Player(slot).IsBot())
+	if (HasHud() && g_Settings.hudOverlays && Player(slot) != NULL_ENTITY && !Player(slot).IsBot())
 		CustomHud.ShowOverlay(CPlayerSlot(slot), HudOverlay_Freeze, "FROZEN", float(seconds));
 }
 
@@ -432,7 +452,7 @@ void Burn(int slot, int seconds)
 	{
 		if (seconds <= 0)
 			CustomHud.HideOverlay(CPlayerSlot(slot));
-		else
+		else if (g_Settings.hudOverlays)
 			CustomHud.ShowOverlay(CPlayerSlot(slot), HudOverlay_Burn, "BURNING", float(seconds));
 	}
 }
@@ -508,7 +528,7 @@ void BombTick(int slot, CCSPlayerPawn pawn)
 		Sound(pawn, g_Settings.bombSound);
 		char name[MAX_NAME_LENGTH], text[256];
 		Player(slot).GetPlayerName(name, sizeof(name));
-		if (HasHud())
+		if (HasHud() && g_Settings.hudBombTimer)
 		{
 			char tag[24], numStr[16];
 			HudColor color = HudColor_Red;
@@ -686,7 +706,7 @@ void ShowActivity(int admin, const char[] phrase, const char[] target, bool isPh
 				Source2ModTranslations.Translate("Anonymous Admin", CPlayerSlot(i), shown, sizeof(shown));
 			Source2ModTranslations.FormatPhrase(text, sizeof(text), CPlayerSlot(i), phrase, shown, targetText, value);
 			ChatTo(i, text);
-			if (HasHud())
+			if (HasHud() && g_Settings.hudToasts)
 				CustomHud.ShowToast(CPlayerSlot(i), HudToast_Info, "FUN COMMAND", text, 3.5);
 		}
 	}
@@ -945,7 +965,7 @@ public void Cmd_FunMenu(Source2ModCommandContext ctx, Source2ModCommandArgs args
 void OpenFunMainMenu(int slot)
 {
 	bool canNoclip = Source2ModPermissions.PlayerHasPermission(CPlayerSlot(slot), PERM_NOCLIP);
-	if (HasHud())
+	if (HasHud() && g_Settings.hudMenu)
 	{
 		CloseFunHudMenu(slot);
 		CustomHudMenu menu = new CustomHudMenu("FUN COMMANDS");
@@ -1012,7 +1032,7 @@ public void Task_OpenFunPlayers(any userId)
 
 void OpenFunPlayersMenu(int slot)
 {
-	if (HasHud())
+	if (HasHud() && g_Settings.hudMenu)
 	{
 		CloseFunHudMenu(slot);
 		CustomHudMenu menu = new CustomHudMenu("SELECT TARGET");
